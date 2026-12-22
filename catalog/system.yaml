@@ -1,0 +1,17 @@
+apiVersion: backstage.io/v1alpha1
+kind: System
+metadata:
+  name: petclinic
+  title: Spring Petclinic
+  description: Cloud-native veterinary clinic application built using Spring Boot microservices.
+  tags:
+    - java
+    - spring-boot
+    - microservices
+    - kubernetes
+  links:
+    - url: https://github.com/tejupagudala/petclinic-eks-portfolio
+      title: GitHub Repository
+      icon: github
+spec:
+  owner: group:default/petclinic-team
