@@ -1,0 +1,12 @@
+apiVersion: backstage.io/v1alpha1
+kind: Location
+metadata:
+  name: petclinic-catalog
+  description: Catalog entry point for the Petclinic platform
+spec:
+  targets:
+    - ./catalog/system.yaml
+    - ./catalog/api-gateway.yaml
+    - ./catalog/customers-service.yaml
+    - ./catalog/vets-service.yaml
+    - ./catalog/visits-service.yaml

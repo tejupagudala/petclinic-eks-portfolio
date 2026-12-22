@@ -1,0 +1,24 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: petclinic-customers-service
+  description: Spring Petclinic customers-service
+  annotations:
+    github.com/project-slug: tejupagudala/petclinic-eks-portfolio
+  tags:
+    - java
+    - spring-boot
+    - kubernetes
+  links:
+    - url: https://github.com/tejupagudala/petclinic-eks-portfolio/tree/main/app/spring-petclinic-customers-service
+      title: Source Code
+      icon: github
+    - url: https://github.com/tejupagudala/petclinic-eks-portfolio/tree/main/kubernetes/customers-service
+      title: Kubernetes Manifests
+    - url: https://github.com/tejupagudala/petclinic-eks-portfolio/actions
+      title: CI/CD Pipelines
+spec:
+  type: service
+  lifecycle: experimental
+  owner: group:default/petclinic-team
+  system: petclinic
