@@ -3,11 +3,6 @@ name: terraform-pr
 on:
   pull_request:
     branches: [main]
-    paths:
-      - "terraform/**"
-      - ".github/workflows/terraform-pr.yaml"
-      - ".github/workflows/infra-bootstrap.yaml"
-      - ".github/workflows/infra-destroy.yaml"
 
 permissions:
   id-token: write
@@ -19,35 +14,93 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      terraform: ${{ steps.detect.outputs.terraform }}
+    steps:
+      - name: Detect infrastructure changes
+        id: detect
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          count="$(gh api "repos/$REPO/pulls/$PR" --jq '.changed_files')"
+
+          if ! [[ "$count" =~ ^[0-9]+$ ]]; then
+            echo "Unable to determine changed file count"
+            exit 1
+          fi
+
+          if (( count >= 3000 )); then
+            echo "Large PR: Terraform validation required"
+            echo "terraform=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          files="$(gh api --paginate             "repos/$REPO/pulls/$PR/files"             --jq '.[] | .filename, (.previous_filename // empty)')"
+
+          if grep -Eq '^(terraform/|\.github/workflows/(terraform-pr|infra-bootstrap|infra-destroy)\.yaml$)' <<< "$files"; then
+            echo "terraform=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "terraform=false" >> "$GITHUB_OUTPUT"
+          fi
+
   static:
+    needs: changes
+    if: always()
     runs-on: ubuntu-latest
       # checkout, setup-terraform (wrapper false), fmt -check, init -backend=false, validate, tflint
     steps:
+      - name: Verify prerequisites
+        if: needs.changes.result != 'success' || (needs.changes.outputs.terraform != 'true' && needs.changes.outputs.terraform != 'false')
+        run: |
+          echo "Required prerequisite failed"
+          exit 1
+
+      - name: No infrastructure changes
+        if: needs.changes.outputs.terraform == 'false'
+        run: echo "Terraform validation not required"
+
       - name: Checkout
+        if: needs.changes.outputs.terraform == 'true'
         uses: actions/checkout@v4
 
       - name: Setup Terraform
+        if: needs.changes.outputs.terraform == 'true'
         uses: hashicorp/setup-terraform@v3
         with:
           terraform_wrapper: false
 
       - name: Format check
+        if: needs.changes.outputs.terraform == 'true'
         run: terraform fmt -check -recursive terraform/
 
       - name: Validate
+        if: needs.changes.outputs.terraform == 'true'
         run: |
           terraform -chdir=terraform init -backend=false -input=false
           terraform -chdir=terraform validate
 
       - name: Setup TFLint
+        if: needs.changes.outputs.terraform == 'true'
         uses: terraform-linters/setup-tflint@v4
 
       - name: Lint
+        if: needs.changes.outputs.terraform == 'true'
         run: tflint --chdir=terraform --recursive
 
 
   plan:
-    needs: static
+    needs: [changes, static]
+    if: always()
     runs-on: ubuntu-latest
     env:
       AWS_REGION: ${{ secrets.AWS_REGION }}
@@ -63,24 +116,39 @@ jobs:
       # TF_VAR_* — copy the block from infra-bootstrap.yaml lines 19-26
 
     steps:
+      - name: Verify prerequisites
+        if: needs.changes.result != 'success' || (needs.changes.outputs.terraform != 'true' && needs.changes.outputs.terraform != 'false') || needs.static.result != 'success'
+        run: |
+          echo "Required prerequisite failed"
+          exit 1
+
+      - name: No infrastructure changes
+        if: needs.changes.outputs.terraform == 'false'
+        run: echo "Terraform validation not required"
+
       - name: Checkout
+        if: needs.changes.outputs.terraform == 'true'
         uses: actions/checkout@v4
 
       - name: Configure AWS credentials (OIDC, read-only plan role)
+        if: needs.changes.outputs.terraform == 'true'
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN_PLAN }}
           aws-region: ${{ secrets.AWS_REGION }}
 
       - name: Setup Terraform
+        if: needs.changes.outputs.terraform == 'true'
         uses: hashicorp/setup-terraform@v3
         with:
           terraform_wrapper: false
 
       - name: Init
+        if: needs.changes.outputs.terraform == 'true'
         run: terraform -chdir=terraform init -input=false
 
       - name: Plan
+        if: needs.changes.outputs.terraform == 'true'
         id: plan
         continue-on-error: true
         run: |
@@ -92,20 +160,20 @@ jobs:
 
       - name: Render plan
         id: render
-        if: steps.plan.outcome == 'success'
+        if: needs.changes.outputs.terraform == 'true' && (steps.plan.outcome == 'success')
         continue-on-error: true
         run: |
           terraform -chdir=terraform show -no-color tfplan > plan.txt
 
       - name: Comment successful plan on PR
-        if: steps.plan.outcome == 'success' && steps.render.outcome == 'success'
+        if: needs.changes.outputs.terraform == 'true' && (steps.plan.outcome == 'success' && steps.render.outcome == 'success')
         uses: marocchino/sticky-pull-request-comment@v2
         with:
           header: terraform-plan
           path: plan.txt
 
       - name: Comment failed plan on PR
-        if: always() && (steps.plan.outcome == 'failure' || steps.render.outcome == 'failure')
+        if: needs.changes.outputs.terraform == 'true' && (always() && (steps.plan.outcome == 'failure' || steps.render.outcome == 'failure'))
         uses: marocchino/sticky-pull-request-comment@v2
         with:
           header: terraform-plan
@@ -117,5 +185,5 @@ jobs:
             Check the `terraform-pr` GitHub Actions logs for the error.
 
       - name: Fail job when plan failed
-        if: always() && (steps.plan.outcome == 'failure' || steps.render.outcome == 'failure')
+        if: needs.changes.outputs.terraform == 'true' && (always() && (steps.plan.outcome == 'failure' || steps.render.outcome == 'failure'))
         run: exit 1
